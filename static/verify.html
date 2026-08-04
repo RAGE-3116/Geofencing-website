@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Verify Properties - GeoRegistry</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+    <nav class="navbar navbar-expand-lg sticky-top">
+        <div class="container">
+            <a class="navbar-brand d-flex align-items-center" href="index.html"><span class="brand-mark">GR</span>GeoRegistry</a>
+            <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav" aria-label="Toggle navigation">
+                <span class="navbar-toggler-icon"></span>
+            </button>
+            <div class="collapse navbar-collapse" id="navbarNav">
+                <ul class="navbar-nav ms-auto align-items-lg-center">
+                    <li class="nav-item"><a class="nav-link" href="index.html">Home</a></li>
+                    <li class="nav-item"><a class="nav-link" href="map.html">Map</a></li>
+                    <li class="nav-item"><a class="nav-link" href="auctions.html">Auctions</a></li>
+                    <li class="nav-item"><a class="nav-link active" href="verify.html">Verify</a></li>
+                    <li class="nav-item"><a class="nav-link" id="authLink" href="login.html">Login</a></li>
+                </ul>
+            </div>
+        </div>
+    </nav>
+
+    <main class="container page-shell">
+        <div class="section-title">
+            <span>Review Queue</span>
+            <h1>Property verification</h1>
+            <p>Verification is protected by the server-side ADMIN_SECRET environment variable. Verified properties can be auctioned by their owners.</p>
+        </div>
+
+        <div class="toolbar mb-4">
+            <div class="row g-3 align-items-end">
+                <div class="col-md-8">
+                    <label for="adminSecret" class="form-label">Admin Secret</label>
+                    <input type="password" class="form-control" id="adminSecret" placeholder="Enter ADMIN_SECRET to approve records">
+                </div>
+                <div class="col-md-4">
+                    <button class="btn btn-primary w-100" onclick="activateAdminMode()">Unlock Verification</button>
+                </div>
+            </div>
+        </div>
+
+        <div id="adminIndicator" class="alert alert-success d-none">Admin verification is unlocked for this browser session.</div>
+        <div id="alertContainer"></div>
+        <div id="propertiesList" class="row g-4">
+            <div class="col-12 text-center py-5">
+                <div class="spinner-border text-primary" role="status">
+                    <span class="visually-hidden">Loading properties...</span>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="js/app.js"></script>
+    <script>
+        let adminMode = false;
+        let adminSecret = '';
+
+        function showAlert(message, type = 'success') {
+            document.getElementById('alertContainer').innerHTML = `
+                <div class="alert alert-${type} alert-dismissible fade show" role="alert">
+                    ${escapeHtml(message)}
+                    <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+                </div>
+            `;
+            setTimeout(() => document.getElementById('alertContainer').innerHTML = '', 5000);
+        }
+
+        function activateAdminMode() {
+            adminSecret = document.getElementById('adminSecret').value;
+            if (!adminSecret) {
+                showAlert('Enter the admin secret first.', 'warning');
+                return;
+            }
+            adminMode = true;
+            document.getElementById('adminIndicator').classList.remove('d-none');
+            loadProperties();
+        }
+
+        async function loadProperties() {
+            try {
+                const response = await apiFetch('/api/properties');
+                const properties = await response.json();
+                const propertiesList = document.getElementById('propertiesList');
+
+                if (properties.length === 0) {
+                    propertiesList.innerHTML = '<div class="col-12 text-center text-muted py-5"><h4>No properties registered yet</h4></div>';
+                    return;
+                }
+
+                propertiesList.innerHTML = properties.map(property => `
+                    <div class="col-md-6 col-xl-4">
+                        <div class="card h-100">
+                            <div class="card-body">
+                                <div class="d-flex justify-content-between gap-2 align-items-start">
+                                    <h5 class="card-title mb-1">${escapeHtml(property.property_name)}</h5>
+                                    <span class="verify-badge ${property.verified ? 'verified' : 'unverified'}">${property.verified ? 'Verified' : 'Pending'}</span>
+                                </div>
+                                <p class="text-muted mb-1">Owner: ${escapeHtml(property.owner)}</p>
+                                <p class="text-muted mb-3">Property ID: ${property.id}</p>
+                                ${adminMode && !property.verified ? `<button class="btn btn-success w-100" onclick="verifyProperty(${property.id})">Verify Property</button>` : ''}
+                            </div>
+                        </div>
+                    </div>
+                `).join('');
+            } catch (error) {
+                showAlert('Failed to load properties', 'danger');
+                console.error(error);
+            }
+        }
+
+        async function verifyProperty(propertyId) {
+            if (!adminMode || !adminSecret) {
+                showAlert('Admin secret required.', 'danger');
+                return;
+            }
+
+            try {
+                const response = await apiFetch('/api/verify-property', {
+                    method: 'POST',
+                    headers: { 'X-Admin-Secret': adminSecret },
+                    body: JSON.stringify({ id: propertyId })
+                });
+                const data = await response.json();
+                if (data.success) {
+                    showAlert('Property verified.', 'success');
+                    loadProperties();
+                } else {
+                    showAlert(data.message || 'Failed to verify property', 'danger');
+                }
+            } catch (error) {
+                showAlert('Error verifying property', 'danger');
+                console.error(error);
+            }
+        }
+
+        loadProperties();
+    </script>
+</body>
+</html>

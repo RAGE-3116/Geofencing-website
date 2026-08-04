@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Profile - GeoRegistry</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+    <nav class="navbar navbar-expand-lg sticky-top">
+        <div class="container">
+            <a class="navbar-brand d-flex align-items-center" href="index.html"><span class="brand-mark">GR</span>GeoRegistry</a>
+            <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav" aria-label="Toggle navigation">
+                <span class="navbar-toggler-icon"></span>
+            </button>
+            <div class="collapse navbar-collapse" id="navbarNav">
+                <ul class="navbar-nav ms-auto align-items-lg-center">
+                    <li class="nav-item"><a class="nav-link" href="index.html">Home</a></li>
+                    <li class="nav-item"><a class="nav-link" href="map.html">Map</a></li>
+                    <li class="nav-item"><a class="nav-link" href="auctions.html">Auctions</a></li>
+                    <li class="nav-item"><a class="nav-link" href="verify.html">Verify</a></li>
+                    <li class="nav-item"><a class="nav-link active" href="profile.html">Profile</a></li>
+                    <li class="nav-item ms-lg-2"><button class="btn btn-outline-secondary btn-sm" onclick="logoutUser()">Logout</button></li>
+                </ul>
+            </div>
+        </div>
+    </nav>
+
+    <main class="container page-shell">
+        <div class="profile-header">
+            <h1 id="username">Owner Dashboard</h1>
+            <p>Register boundaries, monitor verification status, and create auctions for verified parcels.</p>
+        </div>
+
+        <div id="alertContainer"></div>
+
+        <div class="row g-4">
+            <div class="col-lg-5">
+                <div class="card">
+                    <div class="card-header">Add Property Boundary</div>
+                    <div class="card-body">
+                        <form id="addPropertyForm">
+                            <div class="mb-3">
+                                <label for="propertyName" class="form-label">Property Name</label>
+                                <input type="text" class="form-control" id="propertyName" maxlength="120" required>
+                            </div>
+                            <div class="mb-3">
+                                <label for="propertyCoords" class="form-label">Polygon Coordinates</label>
+                                <textarea class="form-control" id="propertyCoords" placeholder='[[28.5355, 77.3910], [28.5365, 77.3920], [28.5355, 77.3930]]' required></textarea>
+                                <small class="text-muted">Use a JSON array of [latitude, longitude] pairs. Minimum three points.</small>
+                            </div>
+                            <button type="submit" class="btn btn-primary w-100">Submit Property</button>
+                        </form>
+                    </div>
+                </div>
+
+                <div class="card mt-4 border-danger">
+                    <div class="card-header">Account Controls</div>
+                    <div class="card-body">
+                        <p class="text-muted">Account deletion removes your properties, bids, and completed auctions. Active auctions must finish first.</p>
+                        <button class="btn btn-danger btn-sm" onclick="deleteAccount()">Delete Account</button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="col-lg-7">
+                <div class="card">
+                    <div class="card-header d-flex justify-content-between align-items-center">
+                        <span>My Properties</span>
+                        <span class="badge bg-primary" id="propertyCount">0</span>
+                    </div>
+                    <div class="card-body">
+                        <div id="propertiesList" class="row g-3">
+                            <div class="col-12 text-center py-4">
+                                <div class="spinner-border text-primary" role="status">
+                                    <span class="visually-hidden">Loading...</span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <div class="modal fade" id="auctionModal" tabindex="-1">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">Create Auction</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <form id="createAuctionForm">
+                        <input type="hidden" id="auctionPropertyId">
+                        <div class="mb-3">
+                            <label class="form-label">Property</label>
+                            <input type="text" class="form-control" id="auctionPropertyName" readonly>
+                        </div>
+                        <div class="row g-3">
+                            <div class="col-md-6">
+                                <label for="startingBid" class="form-label">Starting Bid</label>
+                                <input type="number" class="form-control" id="startingBid" min="1" step="0.01" required>
+                            </div>
+                            <div class="col-md-6">
+                                <label for="duration" class="form-label">Duration Hours</label>
+                                <input type="number" class="form-control" id="duration" min="1" max="168" value="24" required>
+                            </div>
+                        </div>
+                        <div class="mt-3">
+                            <label for="description" class="form-label">Auction Description</label>
+                            <textarea class="form-control" id="description" rows="3" required></textarea>
+                        </div>
+                        <button type="submit" class="btn btn-primary w-100 mt-4">Create Auction</button>
+                    </form>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="js/app.js"></script>
+    <script>
+        let currentUser = getStoredUser();
+        let auctionModal;
+
+        if (!currentUser) {
+            window.location.href = 'login.html';
+        }
+
+        document.getElementById('username').textContent = `Welcome, ${currentUser}`;
+        auctionModal = new bootstrap.Modal(document.getElementById('auctionModal'));
+
+        function showAlert(message, type = 'success') {
+            document.getElementById('alertContainer').innerHTML = `
+                <div class="alert alert-${type} alert-dismissible fade show" role="alert">
+                    ${escapeHtml(message)}
+                    <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+                </div>
+            `;
+            setTimeout(() => document.getElementById('alertContainer').innerHTML = '', 5000);
+        }
+
+        document.getElementById('addPropertyForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const propertyName = document.getElementById('propertyName').value.trim();
+            const coordsText = document.getElementById('propertyCoords').value.trim();
+
+            try {
+                const coords = JSON.parse(coordsText);
+                if (!Array.isArray(coords) || coords.length < 3) {
+                    throw new Error('A polygon needs at least three points');
+                }
+
+                const response = await apiFetch('/api/add-property', {
+                    method: 'POST',
+                    body: JSON.stringify({ property_name: propertyName, coords: coordsText })
+                });
+                const data = await response.json();
+                if (data.success) {
+                    showAlert('Property submitted for verification.', 'success');
+                    document.getElementById('addPropertyForm').reset();
+                    loadProperties();
+                } else {
+                    showAlert(data.message || 'Failed to add property', 'danger');
+                }
+            } catch (error) {
+                showAlert(error.message || 'Invalid coordinates JSON', 'danger');
+                console.error(error);
+            }
+        });
+
+        async function loadProperties() {
+            try {
+                const response = await apiFetch('/api/properties');
+                const allProperties = await response.json();
+                const userProperties = allProperties.filter(p => p.owner === currentUser);
+                const propertiesList = document.getElementById('propertiesList');
+                document.getElementById('propertyCount').textContent = userProperties.length;
+
+                if (userProperties.length === 0) {
+                    propertiesList.innerHTML = '<div class="col-12 text-center text-muted py-4">No properties registered yet.</div>';
+                    return;
+                }
+
+                propertiesList.innerHTML = userProperties.map(property => {
+                    const encodedName = encodeURIComponent(property.property_name);
+                    return `
+                    <div class="col-md-6">
+                        <div class="card property-card">
+                            <div class="card-body">
+                                <span class="property-badge badge ${property.verified ? 'bg-success' : 'bg-warning'}">${property.verified ? 'Verified' : 'Pending'}</span>
+                                <h5 class="card-title">${escapeHtml(property.property_name)}</h5>
+                                <p class="card-text mb-2">Property ID: ${property.id}</p>
+                                <div class="d-flex gap-2 flex-wrap mt-3">
+                                    ${property.verified ? `<button class="btn btn-primary btn-sm" onclick="openAuctionModal(${property.id}, decodeURIComponent('${encodedName}'))">Create Auction</button>` : '<span class="text-muted small align-self-center">Awaiting verification</span>'}
+                                    <button class="btn btn-outline-secondary btn-sm" onclick="deleteProperty(${property.id}, decodeURIComponent('${encodedName}'))">Delete</button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                `;
+                }).join('');
+            } catch (error) {
+                showAlert('Error loading properties', 'danger');
+                console.error(error);
+            }
+        }
+
+        function openAuctionModal(propertyId, propertyName) {
+            document.getElementById('auctionPropertyId').value = propertyId;
+            document.getElementById('createAuctionForm').reset();
+            document.getElementById('auctionPropertyName').value = propertyName;
+            auctionModal.show();
+        }
+
+        async function deleteProperty(propertyId, propertyName) {
+            if (!confirm(`Delete "${propertyName}" permanently?`)) return;
+
+            try {
+                const response = await apiFetch('/api/delete-property', {
+                    method: 'POST',
+                    body: JSON.stringify({ id: propertyId })
+                });
+                const data = await response.json();
+                if (data.success) {
+                    showAlert('Property deleted.', 'success');
+                    loadProperties();
+                } else {
+                    showAlert(data.message || 'Failed to delete property', 'danger');
+                }
+            } catch (error) {
+                showAlert('Error deleting property', 'danger');
+                console.error(error);
+            }
+        }
+
+        async function deleteAccount() {
+            const password = prompt('Enter your password to confirm account deletion:');
+            if (!password || !confirm('This permanently deletes your account data. Continue?')) return;
+
+            try {
+                const response = await apiFetch('/api/delete-account', {
+                    method: 'POST',
+                    body: JSON.stringify({ password })
+                });
+                const data = await response.json();
+                if (data.success) {
+                    clearStoredUser();
+                    window.location.href = 'login.html';
+                } else {
+                    showAlert(data.message || 'Failed to delete account', 'danger');
+                }
+            } catch (error) {
+                showAlert('Error deleting account', 'danger');
+                console.error(error);
+            }
+        }
+
+        document.getElementById('createAuctionForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const propertyId = Number(document.getElementById('auctionPropertyId').value);
+            const startingBid = Number(document.getElementById('startingBid').value);
+            const duration = Number(document.getElementById('duration').value);
+            const description = document.getElementById('description').value.trim();
+
+            try {
+                const response = await apiFetch('/api/create-auction', {
+                    method: 'POST',
+                    body: JSON.stringify({ property_id: propertyId, starting_bid: startingBid, duration_hours: duration, description })
+                });
+                const data = await response.json();
+                if (data.success) {
+                    showAlert('Auction created.', 'success');
+                    auctionModal.hide();
+                    loadProperties();
+                } else {
+                    showAlert(data.message || 'Failed to create auction', 'danger');
+                }
+            } catch (error) {
+                showAlert('Error creating auction', 'danger');
+                console.error(error);
+            }
+        });
+
+        loadProperties();
+    </script>
+</body>
+</html>

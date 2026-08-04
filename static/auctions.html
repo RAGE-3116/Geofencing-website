@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Auctions - GeoRegistry</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+    <nav class="navbar navbar-expand-lg sticky-top">
+        <div class="container">
+            <a class="navbar-brand d-flex align-items-center" href="index.html"><span class="brand-mark">GR</span>GeoRegistry</a>
+            <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav" aria-label="Toggle navigation">
+                <span class="navbar-toggler-icon"></span>
+            </button>
+            <div class="collapse navbar-collapse" id="navbarNav">
+                <ul class="navbar-nav ms-auto align-items-lg-center">
+                    <li class="nav-item"><a class="nav-link" href="index.html">Home</a></li>
+                    <li class="nav-item"><a class="nav-link" href="map.html">Map</a></li>
+                    <li class="nav-item"><a class="nav-link active" href="auctions.html">Auctions</a></li>
+                    <li class="nav-item"><a class="nav-link" href="verify.html">Verify</a></li>
+                    <li class="nav-item"><a class="nav-link" id="authLink" href="login.html">Login</a></li>
+                </ul>
+            </div>
+        </div>
+    </nav>
+
+    <main class="container page-shell">
+        <div class="section-title">
+            <span>Market</span>
+            <h1>Verified property auctions</h1>
+            <p>Bid on verified parcels and review bid history. Ownership transfers automatically after an active auction closes.</p>
+        </div>
+        <div id="alertContainer"></div>
+        <div id="auctionsList" class="row g-4">
+            <div class="col-12 text-center py-5">
+                <div class="spinner-border text-primary" role="status">
+                    <span class="visually-hidden">Loading auctions...</span>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <div class="modal fade" id="bidModal" tabindex="-1">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">Place Bid</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <form id="bidForm">
+                        <input type="hidden" id="bidAuctionId">
+                        <div class="mb-3">
+                            <label class="form-label">Property</label>
+                            <input type="text" class="form-control" id="bidPropertyName" readonly>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label">Current Bid</label>
+                            <input type="text" class="form-control" id="bidCurrentBid" readonly>
+                        </div>
+                        <div class="mb-3">
+                            <label for="bidAmount" class="form-label">Your Bid</label>
+                            <input type="number" class="form-control" id="bidAmount" step="0.01" required>
+                            <small class="text-muted">Bid must be higher than the current bid.</small>
+                        </div>
+                        <button type="submit" class="btn btn-primary w-100">Submit Bid</button>
+                    </form>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="modal fade" id="historyModal" tabindex="-1">
+        <div class="modal-dialog modal-lg">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">Bid History</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <div id="bidHistoryContent"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="js/app.js"></script>
+    <script>
+        let currentUser = getStoredUser();
+        let bidModal = new bootstrap.Modal(document.getElementById('bidModal'));
+        let historyModal = new bootstrap.Modal(document.getElementById('historyModal'));
+        let updateInterval;
+
+        function showAlert(message, type = 'success') {
+            document.getElementById('alertContainer').innerHTML = `
+                <div class="alert alert-${type} alert-dismissible fade show" role="alert">
+                    ${escapeHtml(message)}
+                    <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+                </div>
+            `;
+            setTimeout(() => document.getElementById('alertContainer').innerHTML = '', 5000);
+        }
+
+        function formatTimeRemaining(endTime) {
+            const remaining = endTime - Date.now() / 1000;
+            if (remaining <= 0) return 'ENDED';
+            const days = Math.floor(remaining / 86400);
+            const hours = Math.floor((remaining % 86400) / 3600);
+            const minutes = Math.floor((remaining % 3600) / 60);
+            const seconds = Math.floor(remaining % 60);
+            if (days > 0) return `${days}d ${hours}h ${minutes}m`;
+            if (hours > 0) return `${hours}h ${minutes}m ${seconds}s`;
+            if (minutes > 0) return `${minutes}m ${seconds}s`;
+            return `${seconds}s`;
+        }
+
+        async function loadAuctions() {
+            try {
+                const response = await apiFetch('/api/auctions');
+                const auctions = await response.json();
+                const auctionsList = document.getElementById('auctionsList');
+
+                if (auctions.length === 0) {
+                    auctionsList.innerHTML = '<div class="col-12 text-center text-muted py-5"><h4>No auctions available</h4><p>Create an auction from a verified property in your profile.</p></div>';
+                    return;
+                }
+
+                auctionsList.innerHTML = auctions.map(auction => {
+                    const timeRemaining = formatTimeRemaining(auction.end_time);
+                    const isEnded = auction.status === 'ended' || timeRemaining === 'ENDED';
+                    const encodedName = encodeURIComponent(auction.property_name);
+                    return `
+                        <div class="col-md-6 col-xl-4">
+                            <div class="card auction-card">
+                                <div class="card-body">
+                                    <div class="d-flex justify-content-between gap-2 align-items-start mb-2">
+                                        <h5 class="card-title mb-0">${escapeHtml(auction.property_name)}</h5>
+                                        <span class="${isEnded ? 'auction-ended' : 'auction-active'}" id="timer-${auction.id}">${isEnded ? 'Ended' : timeRemaining}</span>
+                                    </div>
+                                    <p class="text-muted mb-2">Owner: ${escapeHtml(auction.owner)}</p>
+                                    <p class="card-text">${escapeHtml(auction.description || 'No description provided.')}</p>
+                                    <div class="border-top border-bottom py-3 my-3">
+                                        <div class="d-flex justify-content-between mb-2">
+                                            <span class="text-muted">Current bid</span>
+                                            <strong>${formatMoney(auction.current_bid)}</strong>
+                                        </div>
+                                        <div class="d-flex justify-content-between">
+                                            <span class="text-muted">Total bids</span>
+                                            <span class="badge bg-primary">${auction.bids.length}</span>
+                                        </div>
+                                    </div>
+                                    ${isEnded ? endedMarkup(auction) : activeMarkup(auction, encodedName)}
+                                </div>
+                            </div>
+                        </div>
+                    `;
+                }).join('');
+
+                startTimerUpdates(auctions);
+            } catch (error) {
+                showAlert('Failed to load auctions', 'danger');
+                console.error(error);
+            }
+        }
+
+        function activeMarkup(auction, encodedName) {
+            return `
+                <div class="d-grid gap-2">
+                    <button class="btn btn-primary" onclick="openBidModal(${auction.id}, decodeURIComponent('${encodedName}'), ${auction.current_bid})" ${!currentUser ? 'disabled' : ''}>Place Bid</button>
+                    ${auction.bids.length > 0 ? `<button class="btn btn-outline-secondary btn-sm" onclick="showBidHistory(${auction.id})">Bid History</button>` : ''}
+                </div>
+                ${!currentUser ? '<small class="text-muted d-block text-center mt-2">Login to place bids.</small>' : ''}
+            `;
+        }
+
+        function endedMarkup(auction) {
+            if (auction.winner) {
+                return `<div class="winner-badge text-center">Winner: ${escapeHtml(auction.winner)}</div><p class="text-muted text-center small mt-2 mb-0">Ownership transferred to winner.</p>`;
+            }
+            return '<p class="text-muted text-center mb-0">Auction ended with no bids.</p>';
+        }
+
+        function startTimerUpdates(auctions) {
+            if (updateInterval) clearInterval(updateInterval);
+            updateInterval = setInterval(() => {
+                let needsReload = false;
+                auctions.forEach(auction => {
+                    const timerElement = document.getElementById(`timer-${auction.id}`);
+                    if (timerElement && auction.status === 'active') {
+                        const timeRemaining = formatTimeRemaining(auction.end_time);
+                        if (timeRemaining === 'ENDED') {
+                            needsReload = true;
+                        } else {
+                            timerElement.textContent = timeRemaining;
+                        }
+                    }
+                });
+                if (needsReload) loadAuctions();
+            }, 1000);
+        }
+
+        function openBidModal(auctionId, propertyName, currentBid) {
+            if (!currentUser) {
+                showAlert('Please login to place bids', 'warning');
+                return;
+            }
+            document.getElementById('bidAuctionId').value = auctionId;
+            document.getElementById('bidPropertyName').value = propertyName;
+            document.getElementById('bidCurrentBid').value = formatMoney(currentBid);
+            document.getElementById('bidAmount').value = '';
+            document.getElementById('bidAmount').min = Number(currentBid) + 0.01;
+            bidModal.show();
+        }
+
+        document.getElementById('bidForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            try {
+                const response = await apiFetch('/api/bid', {
+                    method: 'POST',
+                    body: JSON.stringify({
+                        auction_id: Number(document.getElementById('bidAuctionId').value),
+                        amount: Number(document.getElementById('bidAmount').value)
+                    })
+                });
+                const data = await response.json();
+                if (data.success) {
+                    showAlert('Bid placed.', 'success');
+                    bidModal.hide();
+                    loadAuctions();
+                } else {
+                    showAlert(data.message || 'Failed to place bid', 'danger');
+                }
+            } catch (error) {
+                showAlert('Error placing bid', 'danger');
+                console.error(error);
+            }
+        });
+
+        async function showBidHistory(auctionId) {
+            try {
+                const response = await apiFetch('/api/auctions');
+                const auctions = await response.json();
+                const auction = auctions.find(a => a.id === auctionId);
+                if (!auction || auction.bids.length === 0) return;
+
+                const sortedBids = [...auction.bids].sort((a, b) => b.amount - a.amount);
+                document.getElementById('bidHistoryContent').innerHTML = `
+                    <h6 class="mb-3">${escapeHtml(auction.property_name)}</h6>
+                    ${sortedBids.map((bid, index) => `
+                        <div class="bid-item">
+                            <div class="d-flex justify-content-between align-items-center gap-3">
+                                <div><strong>${escapeHtml(bid.bidder)}</strong>${index === 0 ? '<span class="badge bg-success ms-2">Highest</span>' : ''}</div>
+                                <div class="text-end"><div class="fw-bold">${formatMoney(bid.amount)}</div><small class="text-muted">${new Date(bid.timestamp * 1000).toLocaleString()}</small></div>
+                            </div>
+                        </div>
+                    `).join('')}
+                `;
+                historyModal.show();
+            } catch (error) {
+                console.error(error);
+            }
+        }
+
+        loadAuctions();
+        window.addEventListener('beforeunload', () => {
+            if (updateInterval) clearInterval(updateInterval);
+        });
+    </script>
+</body>
+</html>

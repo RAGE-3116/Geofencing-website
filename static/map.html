@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Property Map - GeoRegistry</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+    <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+    <nav class="navbar navbar-expand-lg sticky-top">
+        <div class="container">
+            <a class="navbar-brand d-flex align-items-center" href="index.html"><span class="brand-mark">GR</span>GeoRegistry</a>
+            <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav" aria-label="Toggle navigation">
+                <span class="navbar-toggler-icon"></span>
+            </button>
+            <div class="collapse navbar-collapse" id="navbarNav">
+                <ul class="navbar-nav ms-auto align-items-lg-center">
+                    <li class="nav-item"><a class="nav-link" href="index.html">Home</a></li>
+                    <li class="nav-item"><a class="nav-link active" href="map.html">Map</a></li>
+                    <li class="nav-item"><a class="nav-link" href="auctions.html">Auctions</a></li>
+                    <li class="nav-item"><a class="nav-link" href="verify.html">Verify</a></li>
+                    <li class="nav-item"><a class="nav-link" id="authLink" href="login.html">Login</a></li>
+                </ul>
+            </div>
+        </div>
+    </nav>
+
+    <main class="container-fluid page-shell px-lg-4">
+        <div class="section-title">
+            <span>Parcel Map</span>
+            <h1>Geofenced property boundaries</h1>
+            <p>Search registered land parcels, compare verified and pending records, and inspect ownership from the map.</p>
+        </div>
+
+        <div class="map-layout">
+            <aside class="map-panel">
+                <div class="search-container">
+                    <label for="usernameSearch" class="form-label">Owner username</label>
+                    <div class="d-grid gap-2">
+                        <input type="text" class="form-control" id="usernameSearch" placeholder="Search exact username">
+                        <div class="d-flex gap-2">
+                            <button class="btn btn-primary flex-fill" onclick="searchByUsername()">Search</button>
+                            <button class="btn btn-secondary flex-fill" onclick="resetSearch()">Reset</button>
+                        </div>
+                    </div>
+                    <div id="searchMessage" class="mt-3"></div>
+                </div>
+
+                <div class="card">
+                    <div class="card-header">Map Summary</div>
+                    <div class="card-body">
+                        <div class="d-flex justify-content-between mb-2">
+                            <span class="text-muted">Total parcels</span>
+                            <strong id="totalCount">0</strong>
+                        </div>
+                        <div class="d-flex justify-content-between mb-2">
+                            <span class="text-muted">Verified</span>
+                            <strong id="verifiedCount">0</strong>
+                        </div>
+                        <div class="d-flex justify-content-between">
+                            <span class="text-muted">Pending</span>
+                            <strong id="pendingCount">0</strong>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <div class="card-header">Legend</div>
+                    <div class="card-body map-legend">
+                        <div><span class="legend-dot verified"></span>Verified boundary</div>
+                        <div><span class="legend-dot pending"></span>Pending verification</div>
+                    </div>
+                </div>
+            </aside>
+
+            <section>
+                <div id="map"></div>
+            </section>
+        </div>
+    </main>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="js/app.js"></script>
+    <script>
+        let map;
+        let allProperties = [];
+        let propertyLayers = [];
+
+        function initMap() {
+            map = L.map('map').setView([28.5355, 77.3910], 13);
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                attribution: '&copy; OpenStreetMap contributors',
+                maxZoom: 19
+            }).addTo(map);
+        }
+
+        async function loadProperties() {
+            try {
+                const response = await apiFetch('/api/properties');
+                allProperties = await response.json();
+                updateSummary(allProperties);
+                displayProperties(allProperties);
+            } catch (error) {
+                showMessage('Failed to load properties', 'danger');
+                console.error(error);
+            }
+        }
+
+        function updateSummary(properties) {
+            document.getElementById('totalCount').textContent = properties.length;
+            document.getElementById('verifiedCount').textContent = properties.filter(p => p.verified).length;
+            document.getElementById('pendingCount').textContent = properties.filter(p => !p.verified).length;
+        }
+
+        function showMessage(message, type) {
+            document.getElementById('searchMessage').innerHTML = `<div class="alert alert-${type} mb-0">${escapeHtml(message)}</div>`;
+        }
+
+        function displayProperties(properties) {
+            propertyLayers.forEach(layer => map.removeLayer(layer));
+            propertyLayers = [];
+
+            if (properties.length === 0) {
+                return;
+            }
+
+            properties.forEach(property => {
+                try {
+                    const coords = JSON.parse(property.coords);
+                    const color = property.verified ? '#177245' : '#c2413a';
+                    const polygon = L.polygon(coords, {
+                        color,
+                        fillColor: color,
+                        fillOpacity: 0.24,
+                        weight: 2
+                    }).addTo(map);
+
+                    polygon.bindPopup(`
+                        <div>
+                            <h6 class="mb-2">${escapeHtml(property.property_name)}</h6>
+                            <p class="mb-1"><strong>Owner:</strong> ${escapeHtml(property.owner)}</p>
+                            <p class="mb-0"><span class="badge ${property.verified ? 'bg-success' : 'bg-danger'}">${property.verified ? 'Verified' : 'Pending'}</span></p>
+                        </div>
+                    `);
+
+                    const tooltip = L.tooltip({
+                        permanent: true,
+                        direction: 'center',
+                        className: 'property-label'
+                    }).setLatLng(polygon.getBounds().getCenter()).setContent(escapeHtml(property.owner)).addTo(map);
+
+                    propertyLayers.push(polygon, tooltip);
+                } catch (error) {
+                    console.error('Invalid property coordinates', property, error);
+                }
+            });
+
+            const polygons = propertyLayers.filter(layer => layer instanceof L.Polygon);
+            if (polygons.length > 0) {
+                map.fitBounds(L.featureGroup(polygons).getBounds().pad(0.12));
+            }
+        }
+
+        function searchByUsername() {
+            const username = document.getElementById('usernameSearch').value.trim();
+            if (!username) {
+                showMessage('Enter a username to search.', 'warning');
+                return;
+            }
+
+            const matchedProperties = allProperties.filter(p => p.owner.toLowerCase() === username.toLowerCase());
+            displayProperties(matchedProperties);
+            updateSummary(matchedProperties);
+            showMessage(matchedProperties.length ? `Found ${matchedProperties.length} parcel(s) for ${username}.` : 'No parcels found for that username.', matchedProperties.length ? 'success' : 'info');
+        }
+
+        function resetSearch() {
+            document.getElementById('usernameSearch').value = '';
+            document.getElementById('searchMessage').innerHTML = '';
+            updateSummary(allProperties);
+            displayProperties(allProperties);
+        }
+
+        initMap();
+        loadProperties();
+    </script>
+</body>
+</html>
