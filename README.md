@@ -13,6 +13,10 @@ GeoRegistry is a Flask web application for geofenced land registration, property
 - Render deployment with Gunicorn and persistent SQLite disk storage
 - Optional Cloudinary JSON backups
 
+## Live Demo
+
+**🔗 https://geofencing-website.onrender.com**
+
 ## Quick Start
 
 ```bash
